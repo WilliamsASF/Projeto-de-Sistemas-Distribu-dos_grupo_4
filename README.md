@@ -780,11 +780,12 @@ Passos:
 
 2. Marcar `esportes` no `sub1` e "Todas (#)" no `sub2`. Na janela do publisher, publicar uma notícia de `esportes` e uma de `cultura`.
 
-<img width="1295" height="702" alt="image (1)" src="https://github.com/user-attachments/assets/689dc92a-c75b-4d87-b991-34112cadc503" />
+<img width="1295" height="702" alt="image (2)" src="https://github.com/user-attachments/assets/942cf0e0-82f1-4697-9efc-20fcf4f2da07" />
+
 
 3. Desmarcar `esportes` no `sub1` e publicar outra notícia de `esportes`.
-
-<img width="1295" height="702" alt="image (2)" src="https://github.com/user-attachments/assets/942cf0e0-82f1-4697-9efc-20fcf4f2da07" />
+   
+<img width="1295" height="702" alt="image (1)" src="https://github.com/user-attachments/assets/689dc92a-c75b-4d87-b991-34112cadc503" />
 
 4. Tentar publicar com o título vazio.
 
