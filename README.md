@@ -4,7 +4,7 @@
 - Docente: David J M Cavalcanti
 - Equipe: 04
 - Tema: Publish/Subscribe com Message Broker
-- Entrega: 2
+- Entrega: 3
 
 | Integrante                         | Logins CIn |
 | ---------------------------------- | ---------- |
@@ -18,7 +18,9 @@
 
 O sistema é um feed de notícias em tempo real. Publicadores publicam notícias categorizadas (por exemplo, tecnologia, esportes e cultura) em um broker. Inscritos assinam categorias, recebem título e resumo de forma assíncrona e podem mudar as assinaturas em tempo de execução. Não existe servidor central acoplado aos clientes.
 
-Os clientes rodam no terminal. O publisher envia uma notícia com categoria, título e resumo para o broker. O subscriber digita comandos para assinar ou cancelar categorias e vê no terminal o título e o resumo das notícias que chegam. Na Entrega 2, o subscriber aceita os comandos `assinar`, `cancelar`, `listar` e `sair` enquanto continua recebendo notícias, e os dois clientes escrevem logs de conexão, publicação, entrega e assinaturas. O publisher também tem um modo repetido, para rodar vários publishers ao mesmo tempo.
+Na Entrega 3, os dois clientes ganharam janelas. A janela do publisher tem um formulário com categoria, título e resumo, valida os campos e publica com um clique. A janela do subscriber mostra o feed em tempo real, com a notícia mais nova em cima e sem precisar atualizar a tela. Ela também tem um painel com uma caixinha por categoria para assinar e cancelar durante a execução, um indicador do estado da conexão com o broker e um histórico local das notícias recebidas.
+
+Os clientes de terminal das entregas anteriores continuam no projeto para testes rápidos. Na Entrega 2, o subscriber de terminal passou a aceitar os comandos `assinar`, `cancelar`, `listar` e `sair` enquanto continua recebendo notícias, e os dois clientes passaram a escrever logs de conexão, publicação, entrega e assinaturas. O publisher de terminal também tem um modo repetido, para rodar vários publishers ao mesmo tempo. Uma notícia publicada pelo terminal aparece nas janelas, e vice-versa.
 
 ## 2. Decisão tecnológica
 
@@ -34,6 +36,12 @@ Justificativa:
 Essas características foram tiradas da documentação do RabbitMQ. Na Entrega 1, foram verificados o roteamento por categoria na exchange topic, a fila própria de cada subscriber e a criação de bindings ao iniciar o subscriber (seção 10). Na Entrega 2, assinar e cancelar passaram a ser feitos por comandos em tempo de execução (seção 7), e o roteiro da validação com vários clientes está na seção 10.
 
 Linguagem e biblioteca cliente: Python 3 com pika client.
+
+Interface gráfica (Entrega 3): Tkinter.
+
+- Já vem com o Python, então o `requirements.txt` continua só com o pika.
+- Cada janela de subscriber é um processo, igual ao subscriber de terminal. Para ter vários subscribers, basta abrir várias janelas, cada uma com o seu `--id`.
+- A thread de consumo da Entrega 2 continua quase igual: em vez de imprimir a notícia no terminal, ela deixa um recado para a janela (seção 3).
 
 ## 3. Arquitetura
 
@@ -56,9 +64,51 @@ Responsabilidades:
 
 - Publisher: monta a notícia (categoria, título e resumo) e publica na exchange `noticias`, usando a categoria como routing key. Ele não sabe quantos subscribers existem nem quem vai receber a mensagem.
 - Broker: recebe as mensagens na exchange e entrega uma cópia para cada fila que tem um binding compatível com a routing key. É o único ponto em comum entre publishers e subscribers, mas não tem regra de negócio da aplicação.
-- Subscriber: cria a própria fila, cria e remove bindings conforme o usuário assina ou cancela categorias, e consome as mensagens de forma assíncrona. Ao receber uma notícia, exibe o título e o resumo no terminal.
+- Subscriber: cria a própria fila, cria e remove bindings conforme o usuário assina ou cancela categorias, e consome as mensagens de forma assíncrona. Ao receber uma notícia, exibe o título e o resumo no feed da janela (ou no terminal, no cliente de terminal).
 
-Os clientes rodam no terminal e conversam somente com o broker. Por isso, não existe servidor central entre eles.
+Os clientes, com janela ou de terminal, conversam somente com o broker. Por isso, não existe servidor central entre eles.
+
+Arquitetura das janelas (Entrega 3):
+
+```mermaid
+flowchart LR
+    subgraph PUBJ["Janela do publisher (um processo)"]
+        FORM["Formulário: categoria, título e resumo<br/>validação antes de conectar"]
+    end
+
+    subgraph BROKER["Broker (RabbitMQ)"]
+        EX{{"Exchange: noticias (topic)"}}
+        FILA["Fila fila.id do subscriber"]
+        EX -- "binding por categoria" --> FILA
+    end
+
+    subgraph SUBJ["Janela do subscriber (um processo)"]
+        MAIN["Thread principal: mainloop do Tkinter<br/>feed, indicador, painel e barra de status"]
+        RECADOS[("queue.Queue de recados")]
+        CONSUMO["Thread de consumo (pika)<br/>valida, salva no histórico e faz o ack"]
+        HIST[("historico/id.json")]
+        CONSUMO -- "notícia, estado, erro" --> RECADOS
+        RECADOS -- "lida a cada 200 ms com after" --> MAIN
+        CONSUMO -- "salva antes do ack" --> HIST
+        HIST -- "carregado ao abrir" --> MAIN
+    end
+
+    FORM -- "conexão curta por clique" --> EX
+    MAIN -- "conexão curta por caixinha<br/>(bind ou unbind)" --> FILA
+    FILA -- "única conexão contínua" --> CONSUMO
+```
+
+O Tkinter roda o `mainloop` na thread principal, e só ela mexe na janela. A thread de consumo nunca toca na janela: ela deixa recados (notícia nova, mudança de estado da conexão, erro ou mensagem descartada) numa `queue.Queue`. A janela lê essa fila a cada 200 ms com `after` e atualiza o feed, o indicador e a barra de status.
+
+Conexões com o broker:
+
+| Quem                         | Conexão                                                          | Duração                                   |
+| ---------------------------- | ---------------------------------------------------------------- | ----------------------------------------- |
+| Janela do publisher          | Uma conexão por clique em Publicar                               | Curta: abre, publica, espera a confirmação e fecha |
+| Painel de assinaturas        | Uma conexão por caixinha marcada ou desmarcada                   | Curta: abre, faz o bind ou o unbind e fecha |
+| Thread de consumo            | `BlockingConnection` criada dentro da thread e só usada nela     | Contínua, é a única que fica conectada; reconecta sozinha se cair |
+
+O motivo é o mesmo da Entrega 2 (seção 7): a conexão do pika não é thread-safe, e uma conexão parada sem uso não responderia aos heartbeats do broker.
 
 ## 4. Topologia de tópicos e exchanges
 
@@ -157,6 +207,7 @@ Não existe servidor de aplicação, por isso o estado fica dividido entre o bro
 | Lista de assinaturas ativas   | Subscriber, em memória                    | Volátil            | Zerada quando o subscriber é reiniciado, e os bindings antigos são removidos na partida (seção 7)         |
 | Categorias permitidas         | `src/config.py`                           | Durável            | Fica no código, e a mesma lista é usada pelo publisher e pelo subscriber                                  |
 | Parâmetros de conexão         | `src/config.py`                           | Durável            | Credenciais no código, válidas só para ambiente local                                                     |
+| Histórico de notícias recebidas | Janela do subscriber, em `historico/<id>.json` | Durável (no cliente) | As 200 notícias mais recentes de cada subscriber. Só existe no cliente e não muda nada no broker (Entrega 3) |
 
 Quando o subscriber está offline, as mensagens ficam na fila dele e chegam quando ele reconecta com o mesmo id. Isso vale apenas para as categorias que tinham binding no momento da publicação. Os bindings continuam no broker enquanto o subscriber está parado, e só são removidos quando ele inicia de novo (seção 7). Se nenhuma fila tiver binding para a routing key, o broker descarta a mensagem. Depois do ack, a mensagem sai da fila, e o broker não guarda histórico de notícias.
 
@@ -164,15 +215,27 @@ O subscriber usa ack manual (`auto_ack=False`) e `basic_qos(prefetch_count=1)`. 
 
 Se o broker for reiniciado, a exchange, a fila, o binding e a mensagem persistente continuam existindo, porque o `compose.yaml` monta o volume `rabbitmq_data` em `/var/lib/rabbitmq`. Isso foi verificado com `docker compose restart rabbitmq` e uma mensagem (seção 10).
 
+Histórico local (Entrega 3):
+
+A janela do subscriber guarda as notícias recebidas em `historico/<id>.json`, um arquivo por subscriber, com as 200 notícias mais recentes. A pasta `historico/` é criada ao rodar e é ignorada pelo git. O histórico é um cache do cliente: ele não muda filas, bindings nem mensagens no broker, e o broker continua sem guardar histórico.
+
+- A notícia é salva no histórico antes do `basic_ack`. Assim, ela só sai da fila do broker depois de estar salva no cliente.
+- Se o RabbitMQ entregar de novo uma notícia que já foi salva (por exemplo, quando a conexão cai depois de salvar e antes do ack), a janela reconhece o `id`, confirma a mensagem e não a mostra repetida no feed.
+- O arquivo é gravado em um temporário e depois trocado pelo definitivo, para não ficar pela metade.
+- Ao reabrir a janela com o mesmo `--id`, o feed já vem preenchido com as notícias anteriores. As assinaturas não são recuperadas: a janela abre sem nenhuma, como decidido na Entrega 2 (seção 7).
+- Se o arquivo estiver corrompido, a janela avisa e começa com o histórico vazio, sem fechar.
+
+O subscriber de terminal não usa o histórico.
+
 ## 7. Assinaturas dinâmicas
 
-Cada subscriber muda os bindings da própria fila diretamente no broker, sem servidor intermediário. A mudança acontece na partida (opção `--assinar`) e, na Entrega 2, também em tempo de execução, pelos comandos descritos abaixo.
+Cada subscriber muda os bindings da própria fila diretamente no broker, sem servidor intermediário. A mudança acontece na partida (opção `--assinar`) e também em tempo de execução: pelos comandos do subscriber de terminal (Entrega 2) ou pelas caixinhas da janela do subscriber (Entrega 3, mais abaixo nesta seção).
 
 Inicialização do subscriber:
 
 1. O usuário informa o `--id` (por exemplo, `sub1`), que é validado.
 2. O subscriber declara a exchange `noticias` e a fila `fila.<id>` (durável, não exclusiva e sem `auto_delete`). Se a fila já existe, ela é reaproveitada.
-3. O subscriber remove da fila os bindings antigos (os 5 padrões possíveis: `tecnologia`, `esportes`, `cultura`, `teste` e `#`), para iniciar sem nenhuma assinatura. As notícias que já estavam na fila continuam lá e são entregues.
+3. O subscriber remove da fila os bindings antigos (os 5 padrões possíveis: `tecnologia`, `esportes`, `cultura`, `teste` e `#`), para iniciar sem nenhuma assinatura. As notícias que já estavam na fila continuam lá e são entregues. Os passos 2 a 4 ficam na função `preparar_fila` de `src/subscriber.py`, usada pelo terminal e pela janela.
 4. A opção `--assinar <padrão>` é um atalho opcional e pode ser repetida. Sem ela, o subscriber inicia sem nenhuma categoria assinada. Cada padrão (categoria permitida ou `#`) vira um binding da fila na exchange. Padrões repetidos são ignorados, e qualquer outro padrão, inclusive `*`, faz o subscriber recusar a execução.
 5. O subscriber começa a consumir de forma assíncrona e mostra categoria, título e resumo de cada notícia válida.
 
@@ -262,6 +325,44 @@ Os dois clientes usam `src/logs.py`, que configura o logging do Python com data,
 
 O id da notícia aparece no log do publisher e no de cada subscriber que a recebeu, então dá para seguir uma notícia do envio até cada entrega. O `publicacao` é registrado depois da confirmação do broker, que não diz se alguma fila recebeu a mensagem. O `entrega` é registrado depois do ack.
 
+As janelas da Entrega 3 usam os mesmos logs, no stderr do terminal de onde foram abertas.
+
+Painel de assinaturas na janela (Entrega 3):
+
+O painel fica à esquerda da janela do subscriber, com uma caixinha por categoria (`tecnologia`, `esportes` e `cultura`) e uma caixinha "Todas (#)". Ele está em `src/gui_assinaturas.py` e também abre sozinho, para teste.
+
+- Marcar uma caixinha cria o binding da fila com aquela categoria, e desmarcar remove o binding. As duas operações usam a função `alterar_binding` de `src/subscriber.py`, a mesma dos comandos `assinar` e `cancelar` do terminal, e abrem uma conexão curta para cada clique.
+- O feed é atualizado na hora: as notícias novas da categoria marcada passam a chegar, e as da categoria desmarcada deixam de chegar, sem reiniciar a janela.
+- Se o broker recusar a operação ou estiver fora, a caixinha volta ao estado anterior e a barra de status mostra o erro em vermelho. A lista de assinaturas da janela também não muda.
+- As caixinhas ficam travadas até o indicador de conexão ficar verde. O motivo é a limpeza dos bindings antigos, que roda só na primeira conexão (passo 3 da inicialização): se alguém marcasse uma caixinha antes dela, a limpeza apagaria essa assinatura logo em seguida. Numa reconexão, a limpeza não roda de novo, para não apagar as assinaturas feitas durante a sessão.
+- Notícias que já estavam na fila quando a categoria foi desmarcada ainda chegam ao feed. O unbind só impede a entrada de notícias novas, e as que já estão na fila são entregues normalmente, como no `cancelar` do terminal.
+- As regras do `#` descritas acima valem para a caixinha "Todas (#)": com ela marcada, desmarcar uma categoria não muda o que chega.
+
+Indicador de conexão e reconexão (Entrega 3):
+
+| Cor      | Texto no topo da janela                         | Quando aparece                                            |
+| -------- | ----------------------------------------------- | --------------------------------------------------------- |
+| Amarelo  | Conectando ao broker (localhost:5672)...        | Ao abrir a janela e a cada nova tentativa de conexão      |
+| Verde    | Conectado ao broker (localhost:5672)            | A thread de consumo está conectada e consumindo           |
+| Vermelho | Desconectado, tentando de novo em 5 s           | A conexão caiu ou não abriu                               |
+
+Se a conexão cair, a thread de consumo espera 5 s e tenta reconectar sozinha, quantas vezes for preciso, sem precisar reabrir a janela. O subscriber de terminal não tem reconexão.
+
+Erros mostrados nas janelas:
+
+| Situação                                  | Onde aparece                            | Texto na janela                                                     |
+| ----------------------------------------- | --------------------------------------- | ------------------------------------------------------------------- |
+| Campo vazio ou acima do limite            | Publisher, embaixo do formulário        | por exemplo `- o campo titulo passa de 100 caracteres (120)`        |
+| Broker fora ao publicar                   | Publisher, barra de status              | `Não foi possível conectar ao broker (localhost:5672)`              |
+| Broker não confirmou a publicação         | Publisher, barra de status              | `O broker não confirmou a notícia`                                  |
+| Broker fora no subscriber                 | Subscriber, indicador vermelho          | `Desconectado, tentando de novo em 5 s`                             |
+| Falha ao assinar ou cancelar              | Subscriber, barra de status             | por exemplo `Não foi possível assinar esportes`                     |
+| Mensagem inválida descartada              | Subscriber, barra de status             | `1 mensagem(ns) inválida(s) descartada(s) (ver log)`                |
+| Falha ao gravar o histórico               | Subscriber, barra de status             | `Não foi possível salvar a notícia no histórico (ver log)`          |
+| Histórico corrompido                      | Subscriber, barra de status             | `Histórico ilegível, começando vazio`                               |
+
+Na janela do publisher, os contadores de caracteres do título e do resumo ficam vermelhos quando passam do limite, antes mesmo do clique.
+
 ## 8. Estrutura de pastas
 
 ```text
@@ -273,19 +374,26 @@ O id da notícia aparece no log do publisher e no de cada subscriber que a receb
 ├── requirements.txt
 ├── evidencias
 │   ├── .gitkeep
+│   ├── entrega3/
 │   ├── pub1.txt
 │   ├── pub2.txt
 │   ├── rabbitmq_bindings.png
 │   ├── sub1.txt
 │   ├── sub2.txt
 │   └── sub3.txt
+├── historico/            (criada ao rodar a janela do subscriber, ignorada pelo git)
 ├── src
 │   ├── config.py
+│   ├── gui_assinaturas.py
+│   ├── gui_publisher.py
+│   ├── gui_subscriber.py
+│   ├── historico.py
 │   ├── logs.py
 │   ├── mensagem.py
 │   ├── publisher.py
 │   └── subscriber.py
 └── testes
+    ├── test_historico.py
     ├── test_logs.py
     ├── test_mensagem.py
     ├── test_publisher.py
@@ -294,21 +402,28 @@ O id da notícia aparece no log do publisher e no de cada subscriber que a receb
 
 | Item                      | Descrição                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `.gitignore`              | Arquivos ignorados pelo git (template para Python, com entradas para RabbitMQ).                                        |
+| `.gitignore`              | Arquivos ignorados pelo git (template para Python, com entradas para RabbitMQ e para a pasta `historico/`).           |
 | `LICENSE`                 | Licença do projeto.                                                                                                    |
 | `README.md`               | Documentação da entrega (este arquivo).                                                                                |
 | `compose.yaml`            | Sobe o RabbitMQ (imagem `rabbitmq:4-management`) com as portas 5672 e 15672 e o volume `rabbitmq_data`.                |
 | `requirements.txt`        | Dependências Python (pika 1.3.2).                                                                                      |
 | `src/config.py`           | Parâmetros de conexão (hardcoded, só para ambiente local), nome da exchange, prefixo das filas, categorias e limites.  |
+| `src/gui_publisher.py`    | Janela do publisher: categoria, título, resumo, contador de caracteres e botão Publicar, com validação antes de conectar (Entrega 3). |
+| `src/gui_subscriber.py`   | Janela do subscriber: indicador de conexão (amarelo, verde, vermelho), painel de assinaturas à esquerda, feed à direita com a notícia mais nova em cima e barra de status embaixo (Entrega 3). |
+| `src/gui_assinaturas.py`  | Painel com uma caixinha por categoria e uma "Todas (#)", usado pela janela do subscriber. Também abre sozinho, para teste (Entrega 3). |
+| `src/historico.py`        | Histórico local em `historico/<id>.json`, com as 200 notícias mais recentes, usado pela janela do subscriber (Entrega 3). |
 | `src/logs.py`             | Configura o logging (data, nível, nome do cliente e mensagem, no stderr), usado pelos dois clientes.                   |
 | `src/mensagem.py`         | Criação e validação da mensagem, do padrão de assinatura e do id do subscriber, usado pelos dois lados.                |
 | `src/publisher.py`        | Publisher: valida e publica na exchange `noticias`, uma notícia por execução ou N notícias de exemplo (`--repetir`), com logs. |
-| `src/subscriber.py`       | Subscriber: declara a fila `fila.<id>`, consome em uma thread e lê comandos (assinar, cancelar, listar, sair) na principal, com logs. |
+| `src/subscriber.py`       | Subscriber de terminal: consome em uma thread e lê comandos (assinar, cancelar, listar, sair) na principal, com logs. A função `preparar_fila` declara a exchange e a fila `fila.<id>`, limpa e cria os bindings, e a `alterar_binding` assina ou cancela uma categoria; as duas também são usadas pela janela. |
 | `testes/test_mensagem.py` | Testes unitários (unittest) das validações de `src/mensagem.py`.                                                       |
 | `testes/test_logs.py`     | Testes do formato e do destino (stderr) dos logs.                                                                      |
 | `testes/test_publisher.py` | Testes dos argumentos do publisher e das notícias de exemplo.                                                          |
 | `testes/test_subscriber.py` | Testes dos comandos do subscriber e do tratamento das mensagens recebidas.                                             |
+| `testes/test_historico.py` | 10 testes do histórico local, com pasta temporária (Entrega 3).                                                       |
 | `evidencias/`             | Logs e capturas de tela da validação com vários clientes (seção 10.2).                                                 |
+| `evidencias/entrega3/`    | Capturas de tela do roteiro de validação das janelas (seção 10.3).                                                     |
+| `historico/`              | Criada ao rodar a janela do subscriber, com um arquivo `<id>.json` por subscriber. É ignorada pelo git.                |
 
 ## 9. Como rodar
 
@@ -318,6 +433,23 @@ Pré-requisitos:
 
 - Docker 29.9.2 e Docker Compose 5.6.1.
 - Python 3.14.8 e pip.
+- Tkinter, para as janelas da Entrega 3 (instalação logo abaixo).
+
+Instalar o Tkinter:
+
+| Sistema                              | O que fazer                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------- |
+| Windows, com o Python do python.org  | Nada, já vem instalado                                                          |
+| Ubuntu, Debian e WSL                 | `sudo apt install python3-tk` (no WSL, a janela só abre no Windows 11, pelo WSLg) |
+| Arch                                 | `sudo pacman -S tk`                                                             |
+| PC sem sudo (por exemplo, lab do CIn) | Instalar o uv na pasta do usuário e criar o ambiente com `uv venv`             |
+
+Teste rápido do Tkinter:
+
+```bash
+# abre uma janelinha com dois botoes se o tkinter funciona
+python -c "import tkinter; tkinter._test()"
+```
 
 Subir o broker:
 
@@ -333,6 +465,33 @@ source .venv/bin/activate
 
 pip install -r requirements.txt
 ```
+
+### Janelas (Entrega 3)
+
+Com o broker no ar e o ambiente virtual ativado, abra cada janela em um terminal. Cada janela de subscriber precisa de um `--id` diferente, porque o id dá nome à fila (`fila.<id>`) e ao histórico (`historico/<id>.json`).
+
+```bash
+# janela do publisher
+python src/gui_publisher.py --id pub1
+
+# janelas de subscriber, cada uma com um id diferente
+python src/gui_subscriber.py --id sub1
+python src/gui_subscriber.py --id sub2
+
+# atalho opcional: ja abre com categorias marcadas (o # precisa de aspas no shell)
+python src/gui_subscriber.py --id sub3 --assinar esportes --assinar "#"
+
+# painel de assinaturas sozinho, so para teste
+python src/gui_assinaturas.py --id sub1
+```
+
+A janela do publisher mostra só as três categorias de notícia (sem `teste`). Depois de publicar, ela limpa o título e o resumo e mantém a categoria escolhida.
+
+Para demonstrar a troca de assinaturas: abra o `pub1`, o `sub1` e o `sub2` e espere o indicador dos subscribers ficar verde. Marque `esportes` no `sub1` e "Todas (#)" no `sub2`, e publique uma notícia de `esportes` e uma de `cultura`: a de esportes aparece nos dois feeds, e a de cultura só no `sub2`. Depois, desmarque `esportes` no `sub1` e publique outra de esportes: ela aparece só no `sub2`. O roteiro completo, com as capturas, está na seção 10.3.
+
+### Clientes de terminal
+
+Os clientes de terminal continuam funcionando como na Entrega 2, e uma notícia publicada pelo terminal aparece nas janelas.
 
 Rodar o subscriber (um terminal por subscriber). Os bindings antigos da fila são removidos na partida, então o subscriber sempre começa só com o que foi pedido:
 
@@ -376,10 +535,12 @@ python src/publisher.py --id pub2 --repetir 10
 
 Logs: os dois clientes escrevem os logs no stderr (conexão, bindings, publicação, entrega e descarte, seção 7), e as notícias exibidas ficam no stdout. Para guardar só os logs em arquivo, redirecione o stderr, por exemplo `2> evidencias/sub1.txt`. A validação com vários clientes está na seção 10.2.
 
-Rodar os testes unitários:
+### Testes e ambiente
+
+Rodar os testes unitários (68 no total):
 
 ```bash
-# roda os testes do validador, dos comandos, dos logs e do publisher
+# roda os testes do validador, dos comandos, dos logs, do publisher e do historico
 python -m unittest discover -s testes -v
 ```
 
@@ -597,7 +758,63 @@ Observação sobre os arquivos: alguns `>` aparecem no início de linhas dos log
 
 Evidências: `evidencias/pub1.txt`, `pub2.txt`, `sub1.txt`, `sub2.txt`, `sub3.txt` e `evidencias/rabbitmq_bindings.png`.
 
+### 10.3 Janelas do publisher e dos subscribers (Entrega 3)
+
+Objetivo: mostrar o feed em tempo real nas janelas, a troca de assinaturas pelas caixinhas com efeito imediato, a validação do formulário, o indicador de conexão com a reconexão automática e o histórico local ao reabrir a janela.
+
+Status: <!-- TODO: trocar por "executado contra o RabbitMQ real em DD/MM/2026" depois de fazer o roteiro --> roteiro ainda não executado. As capturas vão em `evidencias/entrega3/`.
+
+Preparação (na raiz do repositório, com o ambiente virtual ativo):
+
+```bash
+docker compose down -v && docker compose up -d   # zera filas e bindings
+rm -rf historico                                 # começa sem histórico local
+mkdir -p evidencias/entrega3
+```
+
+Passos:
+
+1. Abrir as três janelas, uma por terminal, e esperar o indicador dos subscribers ficar verde.
+
+<img width="1295" height="702" alt="image" src="https://github.com/user-attachments/assets/5c740293-c2ab-4596-9602-30e67c5108e2" />
+
+2. Marcar `esportes` no `sub1` e "Todas (#)" no `sub2`. Na janela do publisher, publicar uma notícia de `esportes` e uma de `cultura`.
+
+<img width="1295" height="702" alt="image (1)" src="https://github.com/user-attachments/assets/689dc92a-c75b-4d87-b991-34112cadc503" />
+
+3. Desmarcar `esportes` no `sub1` e publicar outra notícia de `esportes`.
+
+<img width="1295" height="702" alt="image (2)" src="https://github.com/user-attachments/assets/942cf0e0-82f1-4697-9efc-20fcf4f2da07" />
+
+4. Tentar publicar com o título vazio.
+
+<img width="519" height="374" alt="unnamed" src="https://github.com/user-attachments/assets/547f7c43-8e71-4a40-a2a8-7c9658e8083f" />
+
+5. Parar o broker e, com ele parado, tentar publicar uma notícia.
+
+<img width="1289" height="729" alt="unnamed" src="https://github.com/user-attachments/assets/83e133bb-dee4-4495-a4fd-43df356aa812" />
+
+
+6. Subir o broker de novo, sem reabrir as janelas.
+
+<img width="1289" height="729" alt="unnamed" src="https://github.com/user-attachments/assets/dcfc92ba-9426-457d-976b-881675b02a8b" />
+
+
+7. Fechar a janela do `sub1` e abrir de novo com o mesmo id.
+
+<img width="512" height="290" alt="unnamed" src="https://github.com/user-attachments/assets/63d6a8de-49f3-4b30-9daa-e1b70716176a" />
+
+
 ## 11. Status
+
+Implementado na Entrega 3:
+
+- Janela do publisher em Tkinter, com categoria, título, resumo, contador de caracteres e validação antes de conectar (seção 7).
+- Janela do subscriber com o feed em tempo real, a notícia mais nova em cima, sem precisar atualizar a tela (seção 3).
+- Painel de assinaturas com uma caixinha por categoria e uma "Todas (#)", com efeito imediato no feed e volta da caixinha quando o broker recusa (seção 7).
+- Histórico local em `historico/<id>.json`, com as 200 notícias mais recentes, salvo antes do ack e sem repetir reentregas (seção 6).
+- Indicador do estado da conexão (amarelo, verde e vermelho) e reconexão automática a cada 5 s na janela do subscriber (seção 7).
+- Testes do histórico, totalizando 68 testes unitários.
 
 Implementado na Entrega 2:
 
@@ -612,6 +829,8 @@ Pendente:
 
 - Registrar a evidência do teste extra (b), do reinício do broker, citado na seção 6, e a verificação do comportamento do `#` citada na seção 4. Os dois estão citados no texto, mas o resultado não está documentado na seção 10.1.
 - Confirmar com o professor se vários processos do publisher em terminais separados contam como múltiplos publishers simultâneos.
+- Executar o roteiro da seção 10.3 e salvar as capturas em `evidencias/entrega3/`.
+- Ler o `HOST` do broker de uma variável de ambiente, para rodar os clientes em várias máquinas. Hoje ele está fixo em `localhost` em `src/config.py`.
 
 ## 12. Próximos passos
 
@@ -619,9 +838,17 @@ Itens que não foram pedidos no enunciado e ficaram de fora para manter o trabal
 
 - Recuperar as assinaturas de uma execução anterior (opções A e B da seção 7).
 - Encerrar o consumo de forma organizada, com `add_callback_threadsafe`.
-- Detectar a queda do broker e reconectar.
+- Reconexão no subscriber de terminal. A janela do subscriber já reconecta sozinha (Entrega 3), mas o cliente de terminal continua sem detectar a queda do broker.
 - Script automático de teste com vários clientes.
 - Evitar que uma notícia impressa se misture com a linha que o usuário está digitando.
+
+Ficaram fora da Entrega 3:
+
+- Temas e ícones nas janelas.
+- Busca e filtro no feed.
+- Vários subscribers na mesma janela.
+- Recuperar as assinaturas da execução anterior também na janela (o primeiro item desta lista).
+- Testes automatizados das janelas.
 
 ## 13. Referências
 
